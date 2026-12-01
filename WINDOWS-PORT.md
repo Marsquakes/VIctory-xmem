@@ -62,3 +62,8 @@ lookups. It is not wired into the Rust game runtime. Existing shaders assume
 large contiguous title-address mirrors, so a pool-aware GPU translation layer
 and synchronization/lifetime design are still needed. The v3 test checks CPU
 aliasing and address resolution, not shader dispatch after switching pools.
+
+## Rust integration groundwork
+
+All v3 checks also passed on the target RX 7900 XTX (user-reported).
+The native pool and alias implementation now lives in `crates/victory-gpu/src/um/native_windows.rs` behind the `native-windows-memory` Cargo feature. This is compile-only integration, not an active backend. CI checks the GPU crate with this feature enabled. The original RADV path remains the only game runtime backend. No new hardware test is requested for this commit; the next milestone is guest-to-GPU address translation and lifetime integration.

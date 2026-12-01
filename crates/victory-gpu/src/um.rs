@@ -10,6 +10,8 @@ use windows_sys::Win32::System::Memory as mem;
 use crate::inplace::Placed;
 
 mod cpu_reservation;
+#[cfg(feature = "native-windows-memory")]
+mod native_windows;
 pub mod lazy;
 pub(crate) mod residency;
 pub use residency::window_on_card;
