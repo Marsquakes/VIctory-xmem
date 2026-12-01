@@ -10,7 +10,7 @@ if not defined VSROOT goto missing
 call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
 if errorlevel 1 exit /b 1
 :build
-cl.exe /nologo /W4 /EHsc /O2 /std:c++17 probe.cpp /Fe:probe.exe /link d3d12.lib dxgi.lib
+cl.exe /nologo /W4 /EHsc /O2 /std:c++17 probe.cpp /Fe:probe.exe /link d3d12.lib dxgi.lib d3dcompiler.lib
 exit /b %errorlevel%
 :missing
 echo Visual Studio C++ Build Tools and a recent Windows SDK are required.

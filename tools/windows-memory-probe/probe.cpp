@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <d3d12.h>
+#include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <stdexcept>
+#include <initializer_list>
 
 using Microsoft::WRL::ComPtr;
 constexpr UINT64 size = 65536;
@@ -137,6 +139,90 @@ static void test(ID3D12Device* dev) {
     std::memcpy(&value, first.value, sizeof(value));
     if (value != gpu_value) throw std::runtime_error("GPU -> CPU first view mismatch");
     std::puts("GPU -> both CPU aliases: PASS");
+    // Keep the D3D12 heap and resource live while unmapping/remapping a third
+    // section view at a reserved CPU virtual address.
+    void* fixed = VirtualAlloc2(GetCurrentProcess(), nullptr, size,
+        MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0);
+    if (!fixed) throw std::runtime_error("VirtualAlloc2 placeholder");
+    auto map_fixed = [&]() {
+        void* p = MapViewOfFile3(section.value, GetCurrentProcess(), fixed, 0, size,
+            MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0);
+        if (p != fixed) throw std::runtime_error("MapViewOfFile3 fixed alias");
+    };
+    map_fixed();
+    std::memcpy(&value, fixed, sizeof(value));
+    if (value != gpu_value) throw std::runtime_error("fixed alias initial mismatch");
+    const auto gpu_va = shared->GetGPUVirtualAddress();
+    if (!UnmapViewOfFile2(GetCurrentProcess(), fixed, MEM_PRESERVE_PLACEHOLDER))
+        throw std::runtime_error("UnmapViewOfFile2 preserve placeholder");
+    map_fixed();
+    if (shared->GetGPUVirtualAddress() != gpu_va)
+        throw std::runtime_error("GPU VA changed during CPU view remap");
+    std::puts("Fixed CPU alias remap / same resource GPU VA: PASS");
+
+    // Actual shader read/modify/write through a root UAV; no intermediary
+    // upload or readback resource for this dispatch.
+    const char* hlsl =
+        "RWByteAddressBuffer page : register(u0);"
+        "[numthreads(1,1,1)] void main(uint3 tid : SV_DispatchThreadID) {"
+        " page.Store(0, page.Load(0) ^ 0xdeadbeefu); }";
+    ComPtr<ID3DBlob> cs, errors, signature;
+    auto compile = D3DCompile(hlsl, std::strlen(hlsl), nullptr, nullptr, nullptr,
+        "main", "cs_5_1", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &cs, &errors);
+    if (FAILED(compile) && errors)
+        std::printf("Shader compiler: %s\n", static_cast<const char*>(errors->GetBufferPointer()));
+    check(compile, "D3DCompile");
+    D3D12_ROOT_PARAMETER param{};
+    param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    param.Descriptor.ShaderRegister = 0;
+    param.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_ROOT_SIGNATURE_DESC rs{};
+    rs.NumParameters = 1;
+    rs.pParameters = &param;
+    errors.Reset();
+    check(D3D12SerializeRootSignature(&rs, D3D_ROOT_SIGNATURE_VERSION_1,
+        &signature, &errors), "Serialize root signature");
+    ComPtr<ID3D12RootSignature> root;
+    check(dev->CreateRootSignature(0, signature->GetBufferPointer(),
+        signature->GetBufferSize(), IID_PPV_ARGS(&root)), "CreateRootSignature");
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pd{};
+    pd.pRootSignature = root.Get();
+    pd.CS = {cs->GetBufferPointer(), cs->GetBufferSize()};
+    ComPtr<ID3D12PipelineState> pipeline;
+    check(dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&pipeline)),
+        "CreateComputePipelineState");
+    constexpr uint32_t input = 0x2468ace0u, expected = input ^ 0xdeadbeefu;
+    std::memcpy(fixed, &input, sizeof(input));
+    check(allocator->Reset(), "Reset allocator");
+    check(list->Reset(allocator.Get(), pipeline.Get()), "Reset list");
+    transition(list.Get(), shared.Get(), D3D12_RESOURCE_STATE_COMMON,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    list->SetComputeRootSignature(root.Get());
+    list->SetComputeRootUnorderedAccessView(0, gpu_va);
+    list->Dispatch(1, 1, 1);
+    transition(list.Get(), shared.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+        D3D12_RESOURCE_STATE_COMMON);
+    check(list->Close(), "Close shader list");
+    check(fence->SetEventOnCompletion(2, event.value), "Set shader fence event");
+    queue->ExecuteCommandLists(1, lists);
+    if (FAILED(queue->Signal(fence.Get(), 2)) ||
+        WaitForSingleObject(event.value, 15000) != WAIT_OBJECT_0) {
+        std::puts("Shader submission failed or timed out; exiting probe.");
+        std::exit(3);
+    }
+    check(dev->GetDeviceRemovedReason(), "Shader device status");
+    for (void* p : {fixed, first.value, alias.value}) {
+        std::memcpy(&value, p, sizeof(value));
+        if (value != expected) {
+            std::printf("Shader alias mismatch: expected %08x, got %08x\n",
+                unsigned(expected), unsigned(value));
+            throw std::runtime_error("Compute shader shared memory mismatch");
+        }
+    }
+    std::puts("Compute shader read/modify/write across remapped CPU aliases: PASS");
+    if (!UnmapViewOfFile2(GetCurrentProcess(), fixed, MEM_PRESERVE_PLACEHOLDER) ||
+        !VirtualFree(fixed, 0, MEM_RELEASE))
+        throw std::runtime_error("Fixed alias cleanup");
 }
 int main() {
     try {
@@ -178,8 +264,9 @@ int main() {
                 std::puts("GPU upload heap allocation/map: FAILED");
             }
         }
+        std::puts("Windows memory probe v2");
         test(device.Get());
-        std::puts("Shared system-memory copy test: PASS. Not proof of VRAM aliasing or game compatibility.");
+        std::puts("Shared system-memory copy and shader tests: PASS. Not proof of VRAM aliasing or game compatibility.");
         return 0;
     } catch (const std::exception& e) {
         std::printf("Probe stopped: %s\n", e.what());

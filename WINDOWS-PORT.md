@@ -4,13 +4,16 @@
 This is not a playable Windows port and does not bypass the existing unified
 memory requirement.
 
-## First test
+## Diagnostic tests
 
 The standalone probe uses stock Windows Direct3D 12, with no game files or
 driver modifications. It reports GPU upload heap support on an AMD adapter,
 attempts an allocation and CPU map, and checks whether a shared system-memory
 section can be opened as a D3D12 heap with a UAV-capable buffer. GPU copies
-verify visibility in both directions across two CPU aliases.
+verify visibility in both directions across two CPU aliases. Version 2 also
+maps a third view at a fixed CPU virtual address, unmaps and remaps it while
+the GPU resource stays alive, then dispatches a compute shader directly over
+the shared buffer and verifies the result through all three aliases.
 
 Download the Windows probe build artifact if available, extract it, and
 double-click run-probe.cmd. The result is saved as probe-result.txt.
@@ -18,7 +21,7 @@ Alternatively, build locally with build.cmd (Visual Studio C++ Build Tools
 and a recent Windows SDK required).
 
 A pass is evidence for a **system-memory** backend only. It does not establish
-arbitrary GPU-local VRAM aliases, shader writes, sparse binding, page migration,
+arbitrary GPU-local VRAM aliases, general shader correctness, sparse binding, page migration,
 or performance. GPU-upload heaps are CPU-write/GPU-read resources, not a
 drop-in implementation of bidirectional console memory.
 
