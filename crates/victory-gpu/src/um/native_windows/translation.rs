@@ -93,3 +93,84 @@ mod tests {
         assert_eq!(table.resolve(G, 4).unwrap()[0].pool, 1);
     }
 }
+
+
+// Match SLOT_MEMORY's (relative descriptor index, byte offset) ABI. Keep
+// each raw UAV within a bounded 128 MiB view; its offset can fit a u32 even
+// when the section is larger than 4 GiB.
+const VIEW_BYTES: u64 = 128 << 20;
+pub(super) struct ShaderView<P> {
+    pub(super) pool: P,
+    pub(super) offset: u64,
+}
+pub(super) struct ShaderDirectory<P> {
+    pub(super) entries: Vec<(usize, [u32; 2])>,
+    pub(super) views: Vec<ShaderView<P>>,
+}
+impl<P: Clone + PartialEq> PageTable<P> {
+    /// A snapshot for an immutable descriptor run. Callers must retain it
+    /// and its directory allocation until the last GPU fence completes.
+    pub(super) fn shader_directory(
+        &self, max_views: u32, key: impl Fn(&P) -> usize,
+    ) -> Result<ShaderDirectory<P>> {
+        ensure!(max_views != 0 && max_views < (1 << 31), "Invalid view budget");
+        let mut entries = Vec::with_capacity(self.pages.len());
+        let mut views: Vec<ShaderView<P>> = Vec::new();
+        let mut numbers = BTreeMap::<(usize, u64), u32>::new();
+        for (&page, backing) in &self.pages {
+            // The shader clamps invalid addresses to the final, null entry.
+            ensure!(page < LIMIT / PAGE - 1, "Shader null page is reserved");
+            let start = backing.offset / VIEW_BYTES * VIEW_BYTES;
+            let k = (key(&backing.pool), start);
+            let slot = if let Some(&slot) = numbers.get(&k) {
+                ensure!(views[(slot - 1) as usize].pool == backing.pool, "Pool key collision");
+                slot
+            } else {
+                ensure!(views.len() < max_views as usize, "Native shader view budget exceeded");
+                views.push(ShaderView { pool: backing.pool.clone(), offset: start });
+                let slot = views.len() as u32;
+                numbers.insert(k, slot);
+                slot
+            };
+            entries.push((page as usize, [slot, (backing.offset - start) as u32]));
+        }
+        Ok(ShaderDirectory { entries, views })
+    }
+}
+#[cfg(test)]
+mod directory_tests {
+    use super::*;
+    #[test]
+    fn native_translation_shader_directory_splits_and_reuses_views() {
+        let g = 0x400000;
+        let mut t = PageTable::new();
+        t.map(g, 1u32, (5u64 << 30) + VIEW_BYTES - PAGE, 2 * PAGE).unwrap();
+        t.map(g + 2 * PAGE, 1, (5u64 << 30) + VIEW_BYTES, PAGE).unwrap();
+        t.map(g + 3 * PAGE, 2, 0, PAGE).unwrap();
+        let snapshot = t.shader_directory(3, |p| *p as usize).unwrap();
+        let page = (g / PAGE) as usize;
+        assert_eq!(snapshot.entries, vec![
+            (page, [1, (VIEW_BYTES - PAGE) as u32]),
+            (page + 1, [2, 0]),
+            (page + 2, [2, 0]),
+            (page + 3, [3, 0]),
+        ]);
+        assert_eq!(snapshot.views[0].offset, 5u64 << 30);
+        assert_eq!(snapshot.views[1].offset, (5u64 << 30) + VIEW_BYTES);
+        assert!(t.shader_directory(2, |p| *p as usize).is_err());
+        t.unmap(g + PAGE, PAGE).unwrap();
+        let next = t.shader_directory(3, |p| *p as usize).unwrap();
+        assert!(!next.entries.iter().any(|(p, _)| *p == page + 1));
+        assert_eq!(snapshot.entries.len(), 4);
+    }
+    #[test]
+    fn native_translation_shader_directory_rejects_reserved_and_collision() {
+        let mut t = PageTable::new();
+        t.map(LIMIT - PAGE, 1u32, 0, PAGE).unwrap();
+        assert!(t.shader_directory(3, |p| *p as usize).is_err());
+        t.unmap(LIMIT - PAGE, PAGE).unwrap();
+        t.map(0x400000, 1, 0, PAGE).unwrap();
+        t.map(0x400000 + PAGE, 2, 0, PAGE).unwrap();
+        assert!(t.shader_directory(3, |_| 0).is_err());
+    }
+}

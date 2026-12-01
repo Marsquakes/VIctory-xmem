@@ -162,3 +162,45 @@ impl NativeMappings {
         ).collect())
     }
 }
+
+
+/// Native shader-binding snapshot using the existing renderer's directory
+/// ABI. The owner must hold it until the GPU fence completes. This method
+/// populates a fresh directory and fresh descriptor run only; overwriting a
+/// submitted directory or descriptor run would race in-flight shaders.
+pub(super) struct NativeShaderDirectory {
+    plan: translation::ShaderDirectory<Arc<Pool>>,
+}
+impl NativeMappings {
+    pub(super) fn shader_directory(&self) -> Result<NativeShaderDirectory> {
+        Ok(NativeShaderDirectory {
+            plan: self.pages.shader_directory(crate::memory::COPIES,
+                |pool| Arc::as_ptr(pool) as usize)?,
+        })
+    }
+}
+impl NativeShaderDirectory {
+    pub(super) fn slots(&self) -> u32 { self.plan.views.len() as u32 + 1 }
+    pub(super) fn write_entries(&self, directory: &mut [[u32; 2]]) -> Result<()> {
+        ensure!(directory.len() == victory_shader::emit::MEMORY_PAGES as usize,
+            "Incorrect shader directory allocation");
+        directory.fill([0, 0]);
+        for &(page, entry) in &self.plan.entries { directory[page] = entry; }
+        Ok(())
+    }
+    /// # Safety
+    /// The descriptor run starting at base must be freshly allocated for
+    /// slots() entries, not used by another GPU submission, and remain owned
+    /// until the fence for this snapshot completes.
+    pub(super) unsafe fn write_views(
+        &self, heap: &crate::descriptor::host::HostHeap, base: u32,
+    ) -> Result<()> {
+        ensure!(base.checked_add(self.slots() - 1).is_some(), "Descriptor overflow");
+        heap.null_raw_uav_at(base);
+        for (i, view) in self.plan.views.iter().enumerate() {
+            let bytes = ((view.pool.bytes as u64) - view.offset).min(128 << 20);
+            heap.raw_uav_at(base + 1 + i as u32, &view.pool.buffer, view.offset, bytes);
+        }
+        Ok(())
+    }
+}

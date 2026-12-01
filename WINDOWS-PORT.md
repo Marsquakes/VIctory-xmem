@@ -78,3 +78,7 @@ runtime build and launcher are developed in CI, but deliberately marked
 **not playable**. The launcher asks the runtime for its native-backend status
 before allowing a game launch; the current runtime returns not ready. No fake
 success or removal of the existing RADV startup check.
+
+## Native shader directory bridge
+
+The native translation table can now produce the existing `SLOT_MEMORY` shader ABI: a relative raw UAV descriptor index and an offset for each guest page. Views are split at 128 MiB boundaries, identical backing views are reused, and the reserved null entry and descriptor budget are enforced. The snapshot owns pool references, and exposes methods for writing a fresh descriptor run and a fresh directory. It is not yet selected by the live submission path: HLE mapping events, per-submission directory allocation/fence retirement, buffer and texture paths, and optional VRAM caching still need integration. The original startup guard remains enabled.
