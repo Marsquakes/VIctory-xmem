@@ -46,3 +46,19 @@ Microsoft API references:
 - https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_heap_type
 
 No native Windows game build or performance improvement is claimed.
+
+## Hardware validation (RX 7900 XTX, Windows 11)
+
+User-reported v1 and v2 results: all checks passed, including GPU-upload heap
+creation, bidirectional shared system-memory visibility, same-section fixed
+alias remapping and actual compute shader read/modify/write. These are not
+VRAM alias tests.
+
+Version 3 extracts a native system-memory pool and fixed-page alias primitive
+into `tools/windows-memory-probe/native_pool.h`. It tests remapping one CPU
+address to different offsets and pools, resolving the new GPU virtual address,
+retaining the old backing via a resource reference, and rejecting cross-page
+lookups. It is not wired into the Rust game runtime. Existing shaders assume
+large contiguous title-address mirrors, so a pool-aware GPU translation layer
+and synchronization/lifetime design are still needed. The v3 test checks CPU
+aliasing and address resolution, not shader dispatch after switching pools.

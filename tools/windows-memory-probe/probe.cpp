@@ -64,6 +64,38 @@ static void transition(ID3D12GraphicsCommandList* list, ID3D12Resource* resource
     b.Transition.StateAfter = after;
     list->ResourceBarrier(1, &b);
 }
+#include "native_pool.h"
+static void test_rebind(ID3D12Device* dev) {
+    using namespace native_memory;
+    auto a = std::make_shared<Pool>(dev, 2 * page_size);
+    auto b = std::make_shared<Pool>(dev, page_size);
+    Alias view;
+    const auto addr = view.address();
+    uint32_t one = 0x11111111, two = 0x22222222, three = 0x33333333, seen = 0;
+    std::memcpy(a->cpu.value, &one, sizeof(one));
+    std::memcpy(static_cast<char*>(a->cpu.value) + page_size, &two, sizeof(two));
+    std::memcpy(b->cpu.value, &three, sizeof(three));
+    auto expect = [&](std::shared_ptr<Pool> pool, uint64_t off, uint32_t expected) {
+        view.bind(pool, off);
+        std::memcpy(&seen, view.address(), sizeof(seen));
+        auto resolved = view.resolve(0, sizeof(seen));
+        if (view.address() != addr || seen != expected || !resolved ||
+            resolved->pool != pool || resolved->gpu() != pool->resource->GetGPUVirtualAddress() + off ||
+            view.resolve(page_size - 1, 2))
+            throw std::runtime_error("Native pool alias/translation mismatch");
+    };
+    expect(a, 0, one);
+    auto old = view.resolve(0, sizeof(seen));
+    expect(a, page_size, two);
+    expect(b, 0, three);
+    if (old->gpu() != a->resource->GetGPUVirtualAddress())
+        throw std::runtime_error("Old resolved resource lifetime mismatch");
+    uint32_t update = 0x44444444;
+    std::memcpy(view.address(), &update, sizeof(update));
+    expect(a, 0, one);
+    expect(b, 0, update);
+    std::puts("Native pool: fixed alias rebound across offsets and pools; GPU VA translation: PASS");
+}
 static void test(ID3D12Device* dev) {
     ComPtr<ID3D12Device3> device3;
     check(dev->QueryInterface(IID_PPV_ARGS(&device3)), "ID3D12Device3");
@@ -264,8 +296,9 @@ int main() {
                 std::puts("GPU upload heap allocation/map: FAILED");
             }
         }
-        std::puts("Windows memory probe v2");
+        std::puts("Windows memory probe v3");
         test(device.Get());
+        test_rebind(device.Get());
         std::puts("Shared system-memory copy and shader tests: PASS. Not proof of VRAM aliasing or game compatibility.");
         return 0;
     } catch (const std::exception& e) {
