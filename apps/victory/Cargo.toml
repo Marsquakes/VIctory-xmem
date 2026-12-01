@@ -25,6 +25,7 @@ tracing.workspace = true
 tempfile.workspace = true
 
 [features]
+native-windows-memory = ["victory-hle/native-windows-memory"]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,
 # the host debug layer, scripted keys). Off in a plain release build.
 diagnostics = [

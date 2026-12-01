@@ -48,6 +48,7 @@ windows-core = { workspace = true, optional = true }
 tempfile.workspace = true
 
 [features]
+native-windows-memory = ["victory-gpu/native-windows-memory"]
 # Debugging switches (scripted keys and the like).
 diagnostics = [
     "victory-gpu/diagnostics", "victory-loader/diagnostics", "dep:windows-core",

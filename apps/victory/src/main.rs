@@ -167,6 +167,9 @@ enum Command {
     /// Run a captured frame's GPU work again (diagnostics builds).
     #[cfg(all(windows, feature = "diagnostics"))]
     Replay(replay::Replay),
+    /// Report whether the stock Windows game backend is ready for launch.
+    #[cfg(windows)]
+    NativeBackendStatus,
     /// Show the resolved configuration and check it.
     Config,
 }
@@ -258,6 +261,13 @@ fn main() -> Result<()> {
         }
         #[cfg(all(windows, feature = "diagnostics"))]
         Command::Replay(options) => replay::run(options),
+        #[cfg(windows)]
+        Command::NativeBackendStatus => {
+            // Only change this when native memory is actually selected and the
+            // renderer no longer depends on RADV's guest-address mirrors.
+            eprintln!("Native Windows game backend is not integrated; patched RADV remains required.");
+            std::process::exit(2);
+        }
         Command::Config => show_config(),
         #[cfg(windows)]
         Command::NodeProbe => std::process::exit(victory_hle::node_probe()),

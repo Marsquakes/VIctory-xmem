@@ -3,7 +3,9 @@ on:
   push:
     branches: [windows-port]
     paths:
-      - 'crates/victory-gpu/**'
+      - 'crates/**'
+      - 'apps/**'
+      - 'tools/windows-launcher/**'
       - '.github/workflows/windows-native-rust.yml'
   workflow_dispatch:
 permissions:
@@ -11,9 +13,34 @@ permissions:
 jobs:
   check:
     runs-on: windows-2025
+    env:
+      CARGO_TARGET_DIR: C:\vt-xmem
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Check native Windows memory module
-        run: cargo check --locked --target x86_64-pc-windows-msvc -p victory-gpu --features native-windows-memory
+        run: cargo check --locked --target x86_64-pc-windows-msvc -p victory --features native-windows-memory
+      - name: Test native address translation
+        run: cargo test --locked --target x86_64-pc-windows-msvc -p victory-gpu --features native-windows-memory --lib native_translation
+      - name: Build full experimental runtime
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc -p victory --features native-windows-memory
+      - name: Compile launcher
+        shell: cmd
+        run: call tools\windows-launcher\build.cmd
+      - name: Verify runtime startup and package development build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'C:\vt-xmem\x86_64-pc-windows-msvc\release\victory.exe'
+          & $exe --help
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime CLI startup failed' }
+          New-Item -ItemType Directory -Force package | Out-Null
+          Copy-Item $exe package/
+          Copy-Item tools/windows-launcher/VIctoryLauncher.exe package/
+          Copy-Item WINDOWS-PORT.md,LICENSE package/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-xmem-development-NOT-PLAYABLE
+          path: package/
+          if-no-files-found: error

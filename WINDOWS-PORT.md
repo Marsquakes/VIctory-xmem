@@ -67,3 +67,14 @@ aliasing and address resolution, not shader dispatch after switching pools.
 
 All v3 checks also passed on the target RX 7900 XTX (user-reported).
 The native pool and alias implementation now lives in `crates/victory-gpu/src/um/native_windows.rs` behind the `native-windows-memory` Cargo feature. This is compile-only integration, not an active backend. CI checks the GPU crate with this feature enabled. The original RADV path remains the only game runtime backend. No new hardware test is requested for this commit; the next milestone is guest-to-GPU address translation and lifetime integration.
+
+## Native runtime build and launcher groundwork
+
+The Windows Rust module passed cargo check in CI. The new translation table
+resolves disjoint guest page ranges into contiguous backing-pool spans, retaining
+strong resource references and rejecting holes. It has deterministic unit tests.
+It is not yet wired into the GPU command or shader address paths. The full Windows
+runtime build and launcher are developed in CI, but deliberately marked
+**not playable**. The launcher asks the runtime for its native-backend status
+before allowing a game launch; the current runtime returns not ready. No fake
+success or removal of the existing RADV startup check.

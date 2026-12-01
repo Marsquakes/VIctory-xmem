@@ -7,6 +7,7 @@ use anyhow::{Result, ensure, anyhow};
 use windows::{Win32::{Foundation::HANDLE as WinHandle, Graphics::Direct3D12::*}, core::Interface};
 use windows_sys::Win32::{Foundation::{CloseHandle, INVALID_HANDLE_VALUE}, System::{Memory as mem, Threading::GetCurrentProcess}};
 
+mod translation;
 const PAGE: usize = 64 << 10;
 fn os_error() -> anyhow::Error { io::Error::last_os_error().into() }
 
@@ -31,6 +32,9 @@ pub(super) struct Pool {
     cpu: View,
     section: Section,
     bytes: usize,
+}
+impl PartialEq for Pool {
+    fn eq(&self, other: &Self) -> bool { std::ptr::eq(self, other) }
 }
 impl Pool {
     pub(super) fn new(device: &ID3D12Device, bytes: usize) -> Result<Arc<Self>> {
@@ -129,5 +133,32 @@ impl Drop for Alias {
             // Keep the backing alive if Windows refused to unmap a live alias.
             std::mem::forget(binding);
         }
+    }
+}
+
+
+/// Resolve a range of title memory into the backing buffers actually mapped
+/// there. Each returned span keeps its D3D resource alive. A command must keep
+/// these spans alive until its fence completes. Caller is responsible for
+/// serializing modifications with submission; this is not the active runtime.
+pub(super) struct NativeMappings {
+    pages: translation::PageTable<Arc<Pool>>,
+}
+impl NativeMappings {
+    pub(super) fn new() -> Self {
+        Self { pages: translation::PageTable::new() }
+    }
+    pub(super) fn mapped(&mut self, guest: u64, pool: Arc<Pool>, offset: u64, bytes: u64) -> Result<()> {
+        ensure!(offset.checked_add(bytes).is_some_and(|end| end <= pool.bytes as u64),
+            "Native mapping exceeds backing section");
+        self.pages.map(guest, pool, offset, bytes)
+    }
+    pub(super) fn unmapped(&mut self, guest: u64, bytes: u64) -> Result<()> {
+        self.pages.unmap(guest, bytes)
+    }
+    pub(super) fn resolve(&self, guest: u64, bytes: u64) -> Option<Vec<(Resolved, u64)>> {
+        Some(self.pages.resolve(guest, bytes)?.into_iter().map(|span|
+            (Resolved { pool: span.pool, offset: span.offset }, span.bytes)
+        ).collect())
     }
 }
