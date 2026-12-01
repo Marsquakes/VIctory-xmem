@@ -1,0 +1,45 @@
+# Windows 11 port experiment
+
+**Status: diagnostic prototype only.** The original Linux runtime is unchanged.
+This is not a playable Windows port and does not bypass the existing unified
+memory requirement.
+
+## First test
+
+The standalone probe uses stock Windows Direct3D 12, with no game files or
+driver modifications. It reports GPU upload heap support on an AMD adapter,
+attempts an allocation and CPU map, and checks whether a shared system-memory
+section can be opened as a D3D12 heap with a UAV-capable buffer. GPU copies
+verify visibility in both directions across two CPU aliases.
+
+Download the Windows probe build artifact if available, extract it, and
+double-click run-probe.cmd. The result is saved as probe-result.txt.
+Alternatively, build locally with build.cmd (Visual Studio C++ Build Tools
+and a recent Windows SDK required).
+
+A pass is evidence for a **system-memory** backend only. It does not establish
+arbitrary GPU-local VRAM aliases, shader writes, sparse binding, page migration,
+or performance. GPU-upload heaps are CPU-write/GPU-read resources, not a
+drop-in implementation of bidirectional console memory.
+
+## Port milestones
+
+1. Verify the probe on actual AMD Windows hardware. A hosted CI runner only
+   establishes compilation, not hardware support.
+2. Evaluate fixed-address section aliases (MapViewOfFile3), GPU shader writes,
+   synchronization, unmapping and remapping lifetimes, and GPU VA stability.
+3. Implement a separate native Windows backend behind the existing um API;
+   preserve the Linux RADV implementation. Do not bypass um::require or
+   simulate success for unsupported mappings.
+4. Investigate GPU-local caching and explicit transfers for suitable resources;
+   use GPU-upload heaps for compatible read-only GPU workloads where beneficial.
+5. Add a game launcher only after correctness tests and actual hardware testing.
+
+Relevant upstream code: crates/victory-gpu/src/um.rs, um/lazy.rs,
+um/residency.rs, inplace.rs and crates/victory-hle/src/modules/xmem.rs.
+
+Microsoft API references:
+- https://learn.microsoft.com/en-us/windows/win32/api/d3d12/nf-d3d12-id3d12device3-openexistingheapfromfilemapping
+- https://learn.microsoft.com/en-us/windows/win32/api/d3d12/ne-d3d12-d3d12_heap_type
+
+No native Windows game build or performance improvement is claimed.

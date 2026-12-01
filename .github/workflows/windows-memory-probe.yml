@@ -1,0 +1,28 @@
+name: Windows memory probe
+on:
+  push:
+    branches: [windows-port]
+    paths:
+      - 'tools/windows-memory-probe/**'
+      - '.github/workflows/windows-memory-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build AMD memory probe (compile only)
+        shell: cmd
+        run: call tools\windows-memory-probe\build.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-memory-probe
+          path: |
+            tools/windows-memory-probe/probe.exe
+            tools/windows-memory-probe/run-probe.cmd
+            WINDOWS-PORT.md
+          if-no-files-found: error
